@@ -1,8 +1,10 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { jsonrepair } from 'jsonrepair'
-import * as cheerio from 'cheerio'
+import { loadHtml, MAX_HTML_CHARS } from '../utils/html.js'
+import { fetchPublic, readTextLimited } from '../utils/safeFetch.js'
 import SeoKeywordInsight from '../models/seo_keyword_insight.js'
 import SeoTrackedSite from '../models/seo_tracked_site.js'
+import { isGoogleRedirect, resolveGoogleRedirect, originFromBreadcrumb, hostnameOf } from '../utils/googleRedirect.js'
 
 // DataForSEO API — DATAFORSEO_LOGIN + DATAFORSEO_PASSWORD in .env.local.local setzen
 const LOGIN    = process.env.DATAFORSEO_LOGIN
@@ -67,7 +69,17 @@ async function fetchOrganicItems(keyword, location, language) {
         console.warn(`[seoService] Keine Ergebnisse für "${keyword}" — API-Antwort:`, JSON.stringify(data).slice(0, 300))
         return null
     }
-    return items.filter(i => i.type === 'organic')
+    return items.filter(i => i.type === 'organic').map(unwrapGoogleRedirect)
+}
+
+// Google liefert organische Links teils als verschluesselte goto-Redirects (domain "google.com").
+// Die Domain nehmen wir aus dem Breadcrumb, damit nicht jedes der ~100 Ergebnisse per Request
+// aufgeloest werden muss — die volle URL wird nur fuer den Treffer der eigenen Domain nachgeladen.
+function unwrapGoogleRedirect(item) {
+    if (!isGoogleRedirect(item.url)) return item
+    const origin = originFromBreadcrumb(item.breadcrumb)
+    // Breadcrumb ohne URL (z.B. Reddit/Instagram) — Domain unbekannt, aber auf keinen Fall google.com
+    return { ...item, domain: origin ? hostnameOf(origin) : null, redirectUrl: item.url, url: origin }
 }
 
 // Live-SERP-Snapshots schwanken in der zurückgegebenen Ergebnismenge (z.B. mal 49, mal 53 organische
@@ -95,7 +107,8 @@ async function checkKeywordRanking(keyword, domain, location = 'Germany', langua
         const found = findInItems(organicItems)
         if (found) {
             console.log(`[seoService] "${keyword}" — Position ${found.rank_absolute} gefunden`)
-            return { position: found.rank_absolute, url: found.url }
+            const url = found.redirectUrl ? (await resolveGoogleRedirect(found.redirectUrl)) || found.url : found.url
+            return { position: found.rank_absolute, url }
         }
         console.log(`[seoService] "${keyword}" — Domain "${normalizedDomain}" nicht in Top ${organicItems.length} gefunden`)
     }
@@ -522,6 +535,10 @@ function parseSitemapEntries(xml) {
     return entries
 }
 
+// Sitemaps duerfen laut Spec bis 50 MB gross sein; wir lesen nur den Anfang. Abgeschnittenes XML
+// ist unkritisch, weil parseSitemapEntries per Regex nur vollstaendige <loc>-Eintraege nimmt.
+const MAX_SITEMAP_BYTES = 10 * 1024 * 1024
+
 async function fetchSitemapEntries(domain) {
     const candidates = [
         `https://${domain}/sitemap.xml`,
@@ -530,9 +547,9 @@ async function fetchSitemapEntries(domain) {
     ]
     for (const url of candidates) {
         try {
-            const res = await fetch(url, { signal: AbortSignal.timeout(12000) })
+            const res = await fetchPublic(url, { timeoutMs: 12000, headers: { 'User-Agent': 'Scanora-SEO-Bot/1.0' } })
             if (!res.ok) continue
-            const xml = await res.text()
+            const xml = await readTextLimited(res, MAX_SITEMAP_BYTES)
             if (!xml.includes('<urlset') && !xml.includes('<sitemapindex')) continue
 
             if (xml.includes('<sitemapindex')) {
@@ -540,9 +557,10 @@ async function fetchSitemapEntries(domain) {
                 const allEntries = []
                 for (const subUrl of subUrls.slice(0, 5)) {
                     try {
-                        const subRes = await fetch(subUrl, { signal: AbortSignal.timeout(10000) })
+                        // subUrl stammt aus fremdem XML — deshalb zwingend ueber fetchPublic (SSRF-Schutz)
+                        const subRes = await fetchPublic(subUrl, { timeoutMs: 10000, headers: { 'User-Agent': 'Scanora-SEO-Bot/1.0' } })
                         if (!subRes.ok) continue
-                        const subXml = await subRes.text()
+                        const subXml = await readTextLimited(subRes, MAX_SITEMAP_BYTES)
                         allEntries.push(...parseSitemapEntries(subXml))
                     } catch { /* ignore individual sub-sitemap errors */ }
                 }
@@ -555,16 +573,17 @@ async function fetchSitemapEntries(domain) {
 }
 
 async function scrapePageText(url) {
-    const res = await fetch(url, {
-        signal:  AbortSignal.timeout(12000),
-        headers: { 'User-Agent': 'Scanora-SEO-Bot/1.0' },
+    // url stammt aus der Sitemap einer fremden Seite — deshalb fetchPublic (SSRF-Schutz)
+    const res = await fetchPublic(url, {
+        timeoutMs: 12000,
+        headers:   { 'User-Agent': 'Scanora-SEO-Bot/1.0' },
     })
     if (!res.ok) return ''
-    const html = await res.text()
+    const html = await readTextLimited(res, MAX_HTML_CHARS)
     // Real DOM parsing instead of regex-based tag stripping — regex can't reliably
     // strip HTML (malformed/nested tags defeat single-pass replace) and previously
     // flagged as "incomplete multi-character sanitization" / "bad HTML filtering regexp".
-    const $ = cheerio.load(html)
+    const $ = loadHtml(html)
     $('script, style, noscript').remove()
     const title = $('title').first().text().trim()
     const body = $('body').text().replace(/\s+/g, ' ').trim().slice(0, 3000)

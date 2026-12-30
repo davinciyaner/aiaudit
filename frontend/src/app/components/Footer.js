@@ -98,7 +98,7 @@ const COLUMNS_EN = [
         links: [
             { label: 'Imprint', href: '/impressum' },
             { label: 'Terms of Service', href: '/nutzungsbedingungen' },
-            { label: 'Privacy Policy', href: '/datenschutz' },
+            { label: 'Privacy Policy', href: '/en/privacy' },
             { label: 'Terms & Conditions', href: '/agb' },
             { label: 'DPA', href: '/avv' },
         ],

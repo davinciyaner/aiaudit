@@ -168,7 +168,7 @@ export default function RegisterPageEn() {
                                 I have read the{' '}
                                 <Link href="/nutzungsbedingungen" target="_blank" className="text-(--text-body) hover:text-(--accent) underline underline-offset-2">Terms of Service</Link>{' '}
                                 and the{' '}
-                                <Link href="/datenschutz" target="_blank" className="text-(--text-body) hover:text-(--accent) underline underline-offset-2">Privacy Policy</Link>{' '}
+                                <Link href="/en/privacy" target="_blank" className="text-(--text-body) hover:text-(--accent) underline underline-offset-2">Privacy Policy</Link>{' '}
                                 and agree to them.
                             </span>
                         </label>

@@ -78,7 +78,7 @@ const COPY = {
             submitting: 'Joining…',
             note: "You'll get an email to confirm. After that we'll only write when you can test the agent. You can unsubscribe at any time.",
             privacy: 'Privacy policy',
-            privacyHref: '/datenschutz',
+            privacyHref: '/en/privacy',
             invalid: 'Please enter a valid email address.',
             error: "That didn't work. Please try again.",
             doneTitle: 'Almost there',

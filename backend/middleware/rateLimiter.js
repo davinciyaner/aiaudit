@@ -62,3 +62,14 @@ export const paypalWebhookLimiter = rateLimit({
     standardHeaders: true,
     legacyHeaders: false,
 });
+
+// Grober Schutz fuer den MCP-Endpunkt gegen Flooding. Alle Claude-Nutzer kommen ueber dieselben
+// Anthropic-IPs, deshalb grosszuegig — die eigentlichen Limits pro Session/Domain/Tag liegen in
+// mcp/limits.js.
+export const mcpLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    max: parseInt(process.env.MCP_REQUESTS_PER_MINUTE || '600', 10),
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { jsonrpc: "2.0", error: { code: -32000, message: "Too many requests. Try again in a minute." }, id: null },
+});

@@ -25,7 +25,7 @@ function extractDomain(url) {
 
 const TRACKING_PARAM_RE = /^(utm_|fbclid|gclid|msclkid|dclid|gbraid|wbraid|mc_eid|mc_cid|_ga)/;
 
-const NON_AUDITABLE_DOMAINS = new Set(['paypal.com', 'stripe.com', 'pay.google.com', 'klarna.com', 'adyen.com']);
+export const NON_AUDITABLE_DOMAINS = new Set(['paypal.com', 'stripe.com', 'pay.google.com', 'klarna.com', 'adyen.com']);
 
 const NON_AUDITABLE_PATH_RE = /^\/(login|signin|sign-in|signup|sign-up|register|checkout|cart|account|password|auth|session)(\/|$)/i;
 
@@ -115,6 +115,14 @@ router.post("/", auditFloorLimiter, optionalAuth, anonymousAuditLimiter, authedA
 
 const GLOBAL_DAILY_CAP = parseInt(process.env.GLOBAL_DAILY_AUDIT_CAP || '100', 10);
 
+// Voruebergehender Schalter: Fuer die hier gelisteten Accounts (kommagetrennte E-Mails) laeuft nur
+// der technische Audit — kein KI-Bericht (Claude-API-Kosten) und kein PDF, auch bei Pro/Agency.
+// Gedacht zum guenstigen Durchpruefen vieler Websites. Andere Nutzer sind nicht betroffen.
+// Zum Abschalten die Variable entfernen und das Backend neu starten.
+const SCORES_ONLY_EMAILS = new Set(
+    (process.env.SCORES_ONLY_EMAILS || '').split(',').map(e => e.trim().toLowerCase()).filter(Boolean)
+);
+
 async function handleAudit(req, res, next) {
     const { url } = req.body;
     const language = req.body.language === 'en' ? 'en' : req.language;
@@ -149,7 +157,11 @@ async function handleAudit(req, res, next) {
             const sub = await Subscription.findOne({ userId: req.userId, status: 'ACTIVE' });
             plan = sub?.plan || 'free';
         }
-        const isPro = ['pro', 'agency'].includes(plan);
+        const userEmail = req.userId
+            ? (await User.findById(req.userId).select('email').lean())?.email
+            : null;
+        const scoresOnly = !!userEmail && SCORES_ONLY_EMAILS.has(userEmail.toLowerCase());
+        const isPro = ['pro', 'agency'].includes(plan) && !scoresOnly;
 
         const auditData = await runAudit(cleanUrl, req.language);
 
@@ -181,9 +193,6 @@ async function handleAudit(req, res, next) {
             }
         }
 
-        const userEmail = req.userId
-            ? (await User.findById(req.userId).select('email').lean())?.email
-            : null;
         sendAdminNewAudit({ url: cleanUrl, plan, userEmail }).catch(() => {});
 
         res.json({ success: true, auditData, aiReport, reportFile: pdfFile, report });

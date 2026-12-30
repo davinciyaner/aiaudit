@@ -84,7 +84,7 @@ export default function CookieBanner() {
                                 </p>
                                 <p className="text-xs text-(--text-faint) mt-2">
                                     You can decline - the website works fully without these cookies.{' '}
-                                    <Link href="/datenschutz" className="text-(--text-body) hover:text-(--accent-ink) underline underline-offset-2 transition-colors">
+                                    <Link href="/en/privacy" className="text-(--text-body) hover:text-(--accent-ink) underline underline-offset-2 transition-colors">
                                         Privacy Policy
                                     </Link>
                                 </p>

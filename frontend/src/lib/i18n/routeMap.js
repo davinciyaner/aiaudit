@@ -39,6 +39,7 @@ export const DE_TO_EN = {
     '/loesungen': '/en/solutions',
     '/loesungen/guenstiges-ki-sichtbarkeit-tool': '/en/solutions/affordable-ai-visibility-tool',
     '/loesungen/claude-ai-sichtbarkeit-tracken': '/en/solutions/claude-ai-visibility-tracking',
+    '/datenschutz': '/en/privacy',
     // '/loesungen/seo-geo-tool' has no EN counterpart yet — intentionally omitted so the
     // switcher hides itself there instead of linking somewhere that 404s.
 }

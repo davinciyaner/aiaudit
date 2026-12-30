@@ -1,5 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { jsonrepair } from 'jsonrepair'
+import { isGoogleRedirect, resolveGoogleRedirect } from '../utils/googleRedirect.js'
 
 // Explizites Timeout — ohne das warten die SDKs bis zu 10 Minuten pro Anfrage, was bei
 // CHECK_CONCURRENCY=5 einen ganzen Batch blockieren und den Gesamt-Check extrem verzögern kann.
@@ -213,9 +214,19 @@ async function checkWithGoogleAIOverview(keyword, domain, language, intent, cust
     const overview = items.find(i => i.type === 'ai_overview')
     if (!overview) return { mentioned: false, context: null, citations: [] }
 
-    const citations = (overview.references || []).map(r => ({
-        url: r.url, domain: (r.domain || safeHostname(r.url) || '').replace(/^www\./, '').toLowerCase(),
-        title: r.title || r.source || null, snippet: r.text || null,
+    // Quellen kommen teils als google.com/goto-Redirects (domain "google.com") — echte URL aufloesen,
+    // sonst wird die eigene Domain nie als zitiert erkannt und Google selbst erscheint als Top-Konkurrent.
+    const citations = await Promise.all((overview.references || []).map(async r => {
+        let url = r.url
+        let domain = r.domain
+        if (isGoogleRedirect(url)) {
+            url = await resolveGoogleRedirect(url)
+            domain = safeHostname(url)
+        }
+        return {
+            url, domain: (domain || safeHostname(url) || '').replace(/^www\./, '').toLowerCase(),
+            title: r.title || r.source || null, snippet: r.text || null,
+        }
     }))
 
     const normalizedDomain = domain.replace(/^www\./, '').toLowerCase()

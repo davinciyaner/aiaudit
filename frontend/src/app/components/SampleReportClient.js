@@ -119,7 +119,7 @@ export default function SampleReportClient({ locale = 'de' }) {
     const [downloadsCount, setDownloadsCount] = useState(null)
 
     const homeHref = locale === 'en' ? '/en' : '/'
-    const privacyHref = '/datenschutz'
+    const privacyHref = locale === 'en' ? '/en/privacy' : '/datenschutz'
 
     useEffect(() => {
         fetch(`${process.env.NEXT_PUBLIC_API_URL}/sample-report/count`)

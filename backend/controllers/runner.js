@@ -3,35 +3,10 @@ import { analyzeSEO } from './seo.js'
 import { analyzePerformance } from './performance.js'
 import { analyzeKeywords } from './keywords.js'
 import { analyzeGEO } from './geo.js'
+import { isPublicHostname } from '../utils/safeFetch.js'
+import { getPublicOnlyProxy } from '../utils/publicOnlyProxy.js'
 
 const MAX_PAGES = 25
-
-const PRIVATE_HOST_RE = [
-    /^localhost$/i,
-    /^127\./,
-    /^10\./,
-    /^192\.168\./,
-    /^172\.(1[6-9]|2\d|3[01])\./,
-    /^::1$/,
-    /^0\.0\.0\.0$/,
-    /^169\.254\./,
-    /^fd[0-9a-f]{2}:/i,
-    /^fe80:/i,
-    /^::ffff:/i,   // IPv4-mapped IPv6 (z.B. ::ffff:127.0.0.1)
-]
-
-// Cloud-Metadata-Hostnamen (IP-Adresse 169.254.169.254 ist bereits über PRIVATE_HOST_RE abgedeckt)
-const METADATA_HOSTS = new Set([
-    'metadata.google.internal',       // GCP
-    'metadata.goog',                  // GCP (alternative)
-    'instance-data',                  // einige Cloud-Anbieter
-    'instance-data.ec2.internal',     // AWS
-])
-
-function isPrivateHost(hostname) {
-    const h = hostname.toLowerCase()
-    return PRIVATE_HOST_RE.some(r => r.test(h)) || METADATA_HOSTS.has(h)
-}
 
 // Cookie/consent banners covered half of the report screenshots. First try the site's own
 // "reject"/"only necessary" button (so the page renders as a visitor without consent sees it),
@@ -133,19 +108,34 @@ async function collectTiming(page) {
     }
 }
 
-async function crawlSite(page, startUrl) {
+// Mit `deadline` (Timestamp) startet der Crawl nach Ablauf keine neuen Seiten mehr und wartet pro
+// Seite nur auf DOMContentLoaded plus kurz auf 'load' — sonst kosten Seiten mit haengenden
+// Drittanbieter-Skripten je 20s und der Audit sprengt den Timeout des MCP-Clients. Die erste
+// Seite wird immer gecrawlt, ohne sie gibt es kein Ergebnis.
+async function crawlSite(page, startUrl, maxPages = MAX_PAGES, deadline = null) {
     let origin = new URL(startUrl).origin
     const visited = new Set()
     const queue = [startUrl]
     const crawled = []
 
-    while (queue.length > 0 && crawled.length < MAX_PAGES) {
+    while (queue.length > 0 && crawled.length < maxPages) {
+        if (deadline && crawled.length > 0 && Date.now() >= deadline) {
+            console.log(`Zeitbudget erreicht nach ${crawled.length} Seiten`)
+            break
+        }
         const url = queue.shift()
         if (visited.has(url)) continue
         visited.add(url)
 
         try {
-            const response = await page.goto(url, { waitUntil: 'load', timeout: 20000 })
+            let response
+            if (deadline) {
+                const remaining = Math.max(deadline - Date.now(), 0)
+                response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: crawled.length === 0 ? 20000 : Math.max(remaining, 3000) })
+                await page.waitForLoadState('load', { timeout: Math.min(5000, Math.max(remaining, 1000)) }).catch(() => {})
+            } else {
+                response = await page.goto(url, { waitUntil: 'load', timeout: 20000 })
+            }
             const html = await page.content()
 
             // Nach einem permanenten Redirect (z.B. scanora.ai -> www.scanora.ai) zeigt page.url()
@@ -177,7 +167,7 @@ async function crawlSite(page, startUrl) {
             }
 
             crawled.push({ url, html, status: response.status() })
-            console.log(`Gecrawlt [${crawled.length}/${MAX_PAGES}]: ${url}`)
+            console.log(`Gecrawlt [${crawled.length}/${maxPages}]: ${url}`)
         } catch (err) {
             console.log(`Übersprungen: ${url} — ${err.message}`)
         }
@@ -207,24 +197,48 @@ function aggregateSEO(seoResults) {
         r.suggestions.forEach(s => suggestionSet.add(s))
     })
 
+    // Pro Issue-Key: wie viele Seiten betroffen sind. Text/Vorschlag von der ersten betroffenen
+    // Seite (der Text kann seitenspezifische Werte enthalten, z.B. die Titel-Laenge).
+    const detailsByKey = new Map()
+    scored.forEach(r => {
+        (r.issueDetails || []).forEach(d => {
+            const existing = detailsByKey.get(d.key)
+            if (existing) {
+                existing.pagesAffected += 1
+                if (existing.exampleUrls.length < 5) existing.exampleUrls.push(r._url)
+            } else {
+                detailsByKey.set(d.key, { ...d, pagesAffected: 1, exampleUrls: [r._url] })
+            }
+        })
+    })
+
     return {
         ...(scored[0]),
         score: avgScore,
         issues: Array.from(issueSet),
         suggestions: Array.from(suggestionSet),
+        issueDetails: Array.from(detailsByKey.values()),
         pagesAnalyzed: scored.length,
         excludedNoindexPages: seoResults.length - scored.length,
         perPage: scored.map(r => ({ url: r._url, score: r.score }))
     }
 }
 
-export async function runAudit(url, language) {
+// Optionen fuer den MCP-Connector: `crawlBudgetMs` begrenzt die Crawl-Phase (ab Audit-Start
+// gerechnet), `screenshots: false` spart ~2s, wenn niemand die Bilder anzeigt.
+export async function runAudit(url, language, { maxPages = MAX_PAGES, crawlBudgetMs = null, screenshots = true } = {}) {
+    const auditStart = Date.now()
     console.log(`Starte Audit fuer: ${url}`)
 
     if (!url.startsWith('http')) url = 'https://' + url
 
+    // Gesamter Browser-Traffic ueber den Public-Only-Proxy (SSRF-Schutz inkl. Redirects und
+    // DNS-Rebinding). <-loopback> hebt Chromiums Standard-Ausnahme fuer localhost auf, sonst
+    // gingen Anfragen an 127.0.0.1 am Proxy vorbei direkt raus.
+    const proxyServer = await getPublicOnlyProxy()
     const browser = await chromium.launch({
         headless: true,
+        proxy: { server: proxyServer, bypass: '<-loopback>' },
         args: [
             '--no-sandbox',
             '--disable-setuid-sandbox',
@@ -267,12 +281,14 @@ export async function runAudit(url, language) {
         } catch {}
     })
 
-    // SSRF via Redirect: jede Navigation (inkl. 301/302-Ziele) auf private IPs oder
-    // Nicht-HTTP-Protokolle wird abgebrochen bevor Playwright ihr folgt
+    // Fruehe Abbruch-Schicht vor dem Proxy: Nicht-HTTP-Protokolle und Hosts, die auf private IPs
+    // aufloesen, scheitern sofort mit ERR_BLOCKED_BY_CLIENT. Achtung: Playwright ruft diesen
+    // Handler NICHT fuer Redirect-Ziele auf — die faengt erst der Proxy ab. Pro Host gecacht.
+    const hostCheckCache = new Map()
     await page.route('**', async (route) => {
         try {
             const { hostname, protocol } = new URL(route.request().url())
-            if (!['http:', 'https:'].includes(protocol) || isPrivateHost(hostname)) {
+            if (!['http:', 'https:'].includes(protocol) || !(await isPublicHostname(hostname, hostCheckCache))) {
                 await route.abort('blockedbyclient')
                 return
             }
@@ -324,16 +340,20 @@ export async function runAudit(url, language) {
             return map
         })
 
-        console.log('Screenshots werden erstellt...')
-        // Viewport captures (first screen), not full-page: a full-page image squeezed into the
-        // report was unreadable, and the first screen is what visitors actually judge.
-        await dismissConsentBanners(page)
-        await page.waitForTimeout(400)
-        const screenshotDesktop = await page.screenshot({ fullPage: false, type: 'jpeg', quality: 82 })
-        await page.setViewportSize({ width: 390, height: 844 })
-        await page.waitForTimeout(500)
-        await dismissConsentBanners(page)
-        const screenshotMobile = await page.screenshot({ fullPage: false, type: 'jpeg', quality: 82 })
+        let screenshotDesktop = null
+        let screenshotMobile = null
+        if (screenshots) {
+            console.log('Screenshots werden erstellt...')
+            // Viewport captures (first screen), not full-page: a full-page image squeezed into the
+            // report was unreadable, and the first screen is what visitors actually judge.
+            await dismissConsentBanners(page)
+            await page.waitForTimeout(400)
+            screenshotDesktop = await page.screenshot({ fullPage: false, type: 'jpeg', quality: 82 })
+            await page.setViewportSize({ width: 390, height: 844 })
+            await page.waitForTimeout(500)
+            await dismissConsentBanners(page)
+            screenshotMobile = await page.screenshot({ fullPage: false, type: 'jpeg', quality: 82 })
+        }
 
         // Resources der Landingpage sichern mit korrekten Größen
         const landingResources = resources.map(r => ({
@@ -343,7 +363,8 @@ export async function runAudit(url, language) {
 
         // Website crawlen
         console.log('Website wird gecrawlt...')
-        const crawledPages = await crawlSite(page, url)
+        const crawlDeadline = crawlBudgetMs ? auditStart + crawlBudgetMs : null
+        const crawledPages = await crawlSite(page, url, Math.min(Math.max(1, maxPages), MAX_PAGES), crawlDeadline)
         console.log(`${crawledPages.length} Seiten gecrawlt`)
 
         const landingHtml = crawledPages[0]?.html || ''
@@ -382,10 +403,10 @@ export async function runAudit(url, language) {
             performance,
             keywords,
             geo,
-            screenshots: {
+            screenshots: screenshots ? {
                 desktop: screenshotDesktop.toString('base64'),
                 mobile: screenshotMobile.toString('base64'),
-            }
+            } : null
         }
 
     } catch (err) {

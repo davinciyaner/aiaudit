@@ -1,4 +1,6 @@
-import * as cheerio from 'cheerio'
+import { loadHtml } from '../utils/html.js'
+import { fetchPublic } from '../utils/safeFetch.js'
+import { parseRobots, crawlerAccess } from '../utils/robots.js'
 
 const AI_CRAWLERS = [
     'GPTBot',
@@ -104,9 +106,12 @@ export async function analyzeGEO(url, html, language) {
     const outputLang = language === 'en' ? 'en' : 'de'
     const M = MESSAGES[outputLang]
 
-    const $ = cheerio.load(html)
+    const $ = loadHtml(html)
     const issues = []
     const suggestions = []
+    // Strukturierte Variante von issues/suggestions: stabiler key + Gewichtung, damit Konsumenten
+    // (MCP-Connector) Issues per ID referenzieren und nach Wirkung sortieren koennen.
+    const issueDetails = []
     const score = { total: 0, max: 0 }
 
     function check(condition, points, key, ...args) {
@@ -117,6 +122,7 @@ export async function analyzeGEO(url, html, language) {
             const [issue, suggestion] = M[key](...args)
             issues.push(issue)
             suggestions.push(suggestion)
+            issueDetails.push({ key, points, issue, suggestion })
         }
     }
 
@@ -188,7 +194,7 @@ export async function analyzeGEO(url, html, language) {
     if (schemaImageUrls.size > 0) {
         const checkedImages = await Promise.all(Array.from(schemaImageUrls).slice(0, 10).map(async imgUrl => {
             try {
-                const res = await fetch(imgUrl, { method: 'HEAD', signal: AbortSignal.timeout(5000) })
+                const res = await fetchPublic(imgUrl, { method: 'HEAD', timeoutMs: 5000 })
                 return { imgUrl, ok: res.ok }
             } catch {
                 return { imgUrl, ok: false }
@@ -223,8 +229,8 @@ export async function analyzeGEO(url, html, language) {
     let hasLlmsFullTxt = false
     try {
         const [llmsRes, llmsFullRes] = await Promise.all([
-            fetch(`${hostname}/llms.txt`, { signal: AbortSignal.timeout(5000) }),
-            fetch(`${hostname}/llms-full.txt`, { signal: AbortSignal.timeout(5000) }),
+            fetchPublic(`${hostname}/llms.txt`, { timeoutMs: 5000 }),
+            fetchPublic(`${hostname}/llms-full.txt`, { timeoutMs: 5000 }),
         ])
         hasLlmsTxt = llmsRes.ok
         hasLlmsFullTxt = llmsFullRes.ok
@@ -235,16 +241,15 @@ export async function analyzeGEO(url, html, language) {
 
     let robotsContent = ''
     try {
-        const robotsRes = await fetch(`${hostname}/robots.txt`, { signal: AbortSignal.timeout(5000) })
+        const robotsRes = await fetchPublic(`${hostname}/robots.txt`, { timeoutMs: 5000 })
         if (robotsRes.ok) robotsContent = await robotsRes.text()
     } catch {}
 
-    const blockedCrawlers = AI_CRAWLERS.filter(bot => {
-        const idx = robotsContent.toLowerCase().indexOf(`user-agent: ${bot.toLowerCase()}`)
-        if (idx === -1) return false
-        const after = robotsContent.slice(idx)
-        return /disallow:\s*\//i.test(after.split('\n').slice(0, 5).join('\n'))
-    })
+    // RFC-9309-Parser statt Textsuche: die alte Variante wertete jedes "Disallow: /irgendwas" in den
+    // 5 Zeilen nach dem User-agent als Komplettsperre (z.B. "Disallow: /admin") und uebersah Sperren
+    // ueber "User-agent: *". Blockiert heisst jetzt: die Startseite ist fuer den Crawler gesperrt.
+    const robotsRules = parseRobots(robotsContent)
+    const blockedCrawlers = AI_CRAWLERS.filter(bot => crawlerAccess(robotsRules, bot).status === 'blocked')
     check(blockedCrawlers.length === 0, 8, 'aiCrawlers', blockedCrawlers)
 
     let hasSitemap = false
@@ -252,7 +257,7 @@ export async function analyzeGEO(url, html, language) {
         if (/sitemap:/i.test(robotsContent)) {
             hasSitemap = true
         } else {
-            const sitemapRes = await fetch(`${hostname}/sitemap.xml`, { signal: AbortSignal.timeout(5000) })
+            const sitemapRes = await fetchPublic(`${hostname}/sitemap.xml`, { timeoutMs: 5000 })
             hasSitemap = sitemapRes.ok && (sitemapRes.headers.get('content-type') || '').includes('xml')
         }
     } catch {}
@@ -343,6 +348,7 @@ export async function analyzeGEO(url, html, language) {
         score: scorePercent,
         issues,
         suggestions,
+        issueDetails,
         checks: {
             hasStructuredData: structuredDataCount > 0,
             hasOrganization,

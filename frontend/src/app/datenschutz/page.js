@@ -36,7 +36,8 @@ export default function DatenschutzPage() {
                         <span className="text-(--text-white) font-bold">Scanora</span>
                     </Link>
                     <h1 className="text-[clamp(34px,4.4vw,54px)] leading-[1.05] tracking-[-0.038em] font-bold text-(--text-white) mt-6 mb-3">Datenschutzerklärung</h1>
-                    <p className="text-(--text-faint) text-sm">Stand: Juni 2026 · Gemäß DSGVO, BDSG und TTDSG</p>
+                    <p className="text-(--text-faint) text-sm">Stand: Oktober 2026 · Gemäß DSGVO, BDSG und TTDSG</p>
+                    <p className="text-(--text-faint) text-sm mt-2"><Link href="/en/privacy" className="text-(--accent-ink) hover:text-(--accent-ink)">English version</Link></p>
                 </div>
 
                 <div className="space-y-2">
@@ -74,14 +75,21 @@ export default function DatenschutzPage() {
                                 Zur Durchführung eines Audits wird die eingegebene Website-URL verarbeitet. Diese URL wird an folgende Dienste übermittelt:
                             </p>
                             <ul className="list-disc list-inside space-y-1 ml-2">
-                                <li>Intern: Technische Analyse (SEO, Performance, GEO)</li>
-                                <li><strong className="text-(--text-body)">Claude API (Anthropic, Inc.):</strong> Zur Erstellung des KI-generierten Berichts (siehe Abschnitt 5)</li>
+                                <li>Intern: Technische Analyse (SEO, Performance, GEO), dabei ruft unser Crawler öffentlich zugängliche Seiten der Website ab und erstellt Screenshots der Startseite</li>
+                                <li><strong className="text-(--text-body)">Claude API (Anthropic, Inc.):</strong> Nur in den Tarifen Pro und Agency, zur Erstellung des KI-generierten Berichts (siehe Abschnitt 5)</li>
                             </ul>
                             <p>
-                                Audit-Ergebnisse werden in der Datenbank gespeichert und dem jeweiligen Nutzeraccount zugeordnet. Nicht eingeloggte Nutzer erhalten keine persistente Speicherung.
+                                <strong className="text-(--text-body)">Eingeloggte Nutzer:</strong> Audit-Ergebnisse (URL, Analyseergebnisse, Screenshots, ggf. KI-Bericht und PDF) werden in der Datenbank gespeichert und deinem Account zugeordnet, damit du sie im Dashboard wieder aufrufen kannst.
                             </p>
                             <p>
-                                <strong className="text-(--text-body)">Rechtsgrundlage:</strong> Art. 6 Abs. 1 lit. b DSGVO (Vertragserfüllung) bzw. Art. 6 Abs. 1 lit. f DSGVO (berechtigtes Interesse an der Erbringung des Dienstes).
+                                <strong className="text-(--text-body)">Nicht eingeloggte Nutzer:</strong> Auch ein kostenloser Audit ohne Account wird in der Datenbank gespeichert (URL, Analyseergebnisse, Screenshots der Startseite, Zeitpunkt), jedoch ohne Zuordnung zu einer Person oder IP-Adresse. Zusätzlich speichern wir die geprüfte Domain, um durchzusetzen, dass jede Domain nur einmal kostenlos ohne Account geprüft werden kann. Zur Begrenzung kostenloser Audits wird deine IP-Adresse außerdem im Arbeitsspeicher unseres Servers gehalten (höchstens 24 Tage, bei einem Neustart des Servers früher gelöscht). In deinem Browser merken wir uns die bereits geprüften Domains im LocalStorage (<code className="text-(--accent-ink) text-xs bg-(--accent-soft) px-1.5 py-0.5 rounded">audited_domains</code>); diese Angabe verlässt deinen Browser nicht.
+                            </p>
+                            <p>
+                                Bei jedem Audit erhält der Betreiber eine interne Benachrichtigung per E-Mail mit der geprüften URL, dem Tarif und, falls eingeloggt, der E-Mail-Adresse des Accounts.
+                            </p>
+                            <p>
+                                <strong className="text-(--text-body)">Rechtsgrundlage:</strong> Art. 6 Abs. 1 lit. b DSGVO (Vertragserfüllung) bzw. Art. 6 Abs. 1 lit. f DSGVO (berechtigtes Interesse an der Erbringung des Dienstes und an der Begrenzung kostenloser Nutzung).<br />
+                                <strong className="text-(--text-body)">Speicherdauer:</strong> Audit-Ergebnisse eingeloggter Nutzer, solange der Account besteht. Audit-Ergebnisse ohne Account und die gespeicherten Domains 12 Monate, danach automatische Löschung (die Domain kann dann erneut einmal kostenlos geprüft werden). Auf Anfrage über <a href="/support" className="text-(--accent-ink) hover:text-(--accent-ink)">unser Support-Formular</a> löschen wir deinen Account samt Audits bzw. einzelne Audits.
                             </p>
                         </Sub>
 
@@ -161,11 +169,37 @@ export default function DatenschutzPage() {
                                 <strong className="text-(--text-body)">Speicherdauer:</strong> Maximal 7 Tage, danach automatische Löschung.
                             </p>
                         </Sub>
+
+                        <Sub title="2.7 Scanora-Connector für Claude (MCP)">
+                            <p>
+                                Über den Scanora-Connector können Nutzer von Claude (einem KI-Assistenten der Anthropic, PBC) einen kostenlosen Website-Audit direkt im Chat ausführen, ohne Scanora-Konto. Claude ruft dazu im Auftrag des Nutzers unseren Server unter <strong className="text-(--text-body)">mcp.scanora.ai</strong> auf.
+                            </p>
+                            <p>Wir erhalten dabei ausschließlich die Eingaben des jeweiligen Werkzeugs und verarbeiten:</p>
+                            <ul className="list-disc list-inside space-y-1 ml-2">
+                                <li>die angegebene Website-URL bzw. Domain, die gewünschte Seitenzahl und die Sprache des Ergebnisses</li>
+                                <li>das Audit-Ergebnis (Scores, gefundene Probleme, betroffene Seiten) und den Zeitpunkt des Audits</li>
+                                <li>eine zufällig erzeugte technische Sitzungskennung der Verbindung, ausschließlich zur Durchsetzung von Nutzungslimits; sie lässt keinen Rückschluss auf eine Person zu</li>
+                                <li>die IP-Adresse des aufrufenden Servers (in der Regel Server von Anthropic), kurzzeitig im Arbeitsspeicher zur Abwehr von Überlastung und Missbrauch</li>
+                            </ul>
+                            <p>
+                                Wir erhalten und speichern <strong className="text-(--text-body)">keine Gesprächsinhalte</strong>, keine Chatverläufe, keine Inhalte aus Claudes Gedächtnis und keine Namen, E-Mail-Adressen oder Kontodaten der Claude-Nutzer. Audit-Ergebnisse werden keiner Person zugeordnet.
+                            </p>
+                            <p>
+                                Für den Audit ruft unser Crawler öffentlich zugängliche Seiten der angegebenen Website ab. Das Ergebnis wird 24 Stunden lang für weitere Anfragen zur selben Domain wiederverwendet und fließt anonymisiert in Durchschnittswerte ein, die wir als Vergleichswert anzeigen. Für Connector-Audits übermitteln wir keine Daten an die Claude API (Abschnitt 5 gilt hierfür nicht).
+                            </p>
+                            <p>
+                                Wie Anthropic die Gespräche in Claude verarbeitet, richtet sich nach der <a href="https://www.anthropic.com/privacy" className="text-(--accent-ink) hover:text-(--accent-ink)" target="_blank" rel="noopener noreferrer">Datenschutzerklärung von Anthropic</a>; darauf haben wir keinen Einfluss.
+                            </p>
+                            <p>
+                                <strong className="text-(--text-body)">Rechtsgrundlage:</strong> Art. 6 Abs. 1 lit. f DSGVO (berechtigtes Interesse an der Bereitstellung eines kostenlosen Audits und am Schutz vor Missbrauch).<br />
+                                <strong className="text-(--text-body)">Speicherdauer:</strong> Audit-Ergebnisse 30 Tage, Nutzungszähler (inkl. Sitzungskennung) höchstens 48 Stunden, IP-Adressen im Arbeitsspeicher höchstens 1 Minute; danach automatische Löschung.
+                            </p>
+                        </Sub>
                     </Section>
 
                     <Section title="3. Cookies, LocalStorage und Einwilligungsverwaltung">
 
-                        <Sub title="3.1 Technisch notwendige Speicherung (kein Consent erforderlich)">
+                        <Sub title="3.1 Technisch notwendige Speicherung und Cookies (kein Consent erforderlich)">
                             <p>
                                 Folgende Daten werden im <strong className="text-(--text-body)">LocalStorage</strong> deines Browsers gespeichert und sind technisch notwendig für den Betrieb des Dienstes:
                             </p>
@@ -176,6 +210,9 @@ export default function DatenschutzPage() {
                             </ul>
                             <p>
                                 Diese Daten verlassen deinen Browser nicht, werden nicht an Dritte übermittelt und dienen ausschließlich der Authentifizierung sowie der Speicherung deiner Datenschutzentscheidung.
+                            </p>
+                            <p>
+                                Zusätzlich setzen wir das <strong className="text-(--text-body)">Cookie</strong> <code className="text-(--accent-ink) text-xs bg-(--accent-soft) px-1.5 py-0.5 rounded">locale_redirected</code> (Wert „1“, Laufzeit 12 Monate), sobald du die englische Version aufrufst oder automatisch dorthin weitergeleitet wirst. Es merkt sich nur, dass die Sprache bereits gewählt wurde, damit eine spätere manuelle Rückkehr zur deutschen Version nicht wieder umgeleitet wird. Das Cookie wird bei Seitenaufrufen an unseren Server gesendet und nicht an Dritte weitergegeben. Für die automatische Weiterleitung werten wir das Land aus, das unser Hosting-Anbieter Vercel aus deiner IP-Adresse ermittelt (nur Besucher aus den USA werden zur englischen Version geleitet); Land und IP-Adresse speichern wir dabei nicht.
                             </p>
                             <p>
                                 <strong className="text-(--text-body)">Rechtsgrundlage:</strong> Art. 6 Abs. 1 lit. b DSGVO (Vertragserfüllung), § 25 Abs. 2 Nr. 2 TTDSG (technisch notwendig).

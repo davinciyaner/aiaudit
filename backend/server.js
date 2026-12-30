@@ -22,6 +22,8 @@ import leadsRouter from "./routes/leads_router.js";
 import sampleReportRouter from "./routes/sample_report_router.js";
 import marketingRouter from "./routes/marketing_router.js";
 import waitlistRouter from "./routes/waitlist_router.js";
+import mcpRouter from "./mcp/server.js";
+import { mcpLimiter } from "./middleware/rateLimiter.js";
 import { startSeoTrackingJob, runWeeklySeoChecks } from "./jobs/seoTrackingJob.js";
 import { startGeoTrackingJob } from "./jobs/geoTrackingJob.js";
 import { startLeadsRetentionJob } from "./jobs/leadsRetentionJob.js";
@@ -30,7 +32,14 @@ import { startFreeUserNurtureJob } from "./jobs/freeUserNurtureJob.js";
 
 const app = express();
 
+// Vor allen Routern setzen, die Rate-Limits per IP haben — sonst sehen sie nur die Proxy-IP
+app.set("trust proxy", 1);
+
 app.use("/api/leads", leadsRouter);
+
+// MCP-Connector fuer Claude (mcp.scanora.ai/mcp) — vor dem globalen CORS-Block, weil er eigene
+// CORS-Regeln hat, und vor sanitizeBody, das JSON-RPC-Bodies nicht anfassen darf.
+app.use("/mcp", mcpLimiter, mcpRouter);
 
 // CORS — nur eigene Domain erlauben
 const allowedOrigin = process.env.ALLOWED_ORIGIN || "http://localhost:3000";
@@ -44,7 +53,6 @@ app.use(cors({
     credentials: true,
 }));
 
-app.set("trust proxy", 1);
 app.use(express.json({ limit: "1mb" }));
 app.use(sanitizeBody);
 app.use(language);

@@ -1,4 +1,4 @@
-import * as cheerio from 'cheerio'
+import { loadHtml } from '../utils/html.js'
 
 const MESSAGES = {
     de: {
@@ -19,7 +19,7 @@ export async function analyzeKeywords(url, html, language) {
     const outputLang = language === 'en' ? 'en' : 'de'
     const M = MESSAGES[outputLang]
 
-    const $ = cheerio.load(html)
+    const $ = loadHtml(html)
     $('script, style, noscript').remove()
 
     // Text aus wichtigen Bereichen extrahieren

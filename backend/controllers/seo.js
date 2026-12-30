@@ -1,4 +1,5 @@
-import { load } from 'cheerio'
+import { loadHtml } from '../utils/html.js'
+import { fetchPublic } from '../utils/safeFetch.js'
 
 // Gleiches Prinzip wie in geo.js: ein Eintrag pro check()-Aufruf, [issue, suggestion] liefernd —
 // dynamische Werte kommen als Funktionsargumente rein statt fix eingebrannt zu sein, damit DE/EN
@@ -46,9 +47,12 @@ export async function analyzeSEO(url, html, language) {
     const outputLang = language === 'en' ? 'en' : 'de'
     const M = MESSAGES[outputLang]
 
-    const $ = load(html)
+    const $ = loadHtml(html)
     const issues = []
     const suggestions = []
+    // Strukturierte Variante von issues/suggestions: stabiler key + Gewichtung, damit Konsumenten
+    // (MCP-Connector) Issues per ID referenzieren und nach Wirkung sortieren koennen.
+    const issueDetails = []
     const score = { total: 0, max: 0 }
 
     function check(condition, points, key, ...args) {
@@ -59,6 +63,7 @@ export async function analyzeSEO(url, html, language) {
             const [issue, suggestion] = M[key](...args)
             issues.push(issue)
             suggestions.push(suggestion)
+            issueDetails.push({ key, points, issue, suggestion })
         }
     }
 
@@ -129,7 +134,7 @@ export async function analyzeSEO(url, html, language) {
     if (schemaImageUrls.size > 0) {
         const checkedImages = await Promise.all(Array.from(schemaImageUrls).slice(0, 10).map(async imgUrl => {
             try {
-                const res = await fetch(imgUrl, { method: 'HEAD', signal: AbortSignal.timeout(5000) })
+                const res = await fetchPublic(imgUrl, { method: 'HEAD', timeoutMs: 5000 })
                 return { imgUrl, ok: res.ok }
             } catch {
                 return { imgUrl, ok: false }
@@ -214,5 +219,6 @@ export async function analyzeSEO(url, html, language) {
         noindex: !!robots && robots.includes('noindex'),
         issues,
         suggestions,
+        issueDetails,
     }
 }
