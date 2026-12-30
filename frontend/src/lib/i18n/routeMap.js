@@ -40,6 +40,8 @@ export const DE_TO_EN = {
     '/loesungen/guenstiges-ki-sichtbarkeit-tool': '/en/solutions/affordable-ai-visibility-tool',
     '/loesungen/claude-ai-sichtbarkeit-tracken': '/en/solutions/claude-ai-visibility-tracking',
     '/datenschutz': '/en/privacy',
+    '/termin': '/en/book-a-call',
+    // '/termin/verwalten' bewusst ohne Gegenstueck: der Umschalter wuerde den ?token= verlieren.
     // '/loesungen/seo-geo-tool' has no EN counterpart yet — intentionally omitted so the
     // switcher hides itself there instead of linking somewhere that 404s.
 }

@@ -1,5 +1,6 @@
 import Navbar from './components/Navbar'
 import Footer from './components/Footer'
+import { BookingSection } from './components/booking/BookingClient'
 import { Hero, Features, AuditData, HowItWorks, WhatIsScanora, PricingSection, Resources, LandingFAQ, FinalCTA } from './components/landing/LandingSections'
 import { FAQS } from './components/faqData'
 
@@ -100,6 +101,7 @@ export default function LandingPage() {
             <Resources locale="de" />
             <LandingFAQ locale="de" faqs={FAQS} />
             <FinalCTA locale="de" />
+            <BookingSection locale="de" />
             <Footer />
         </main>
     )

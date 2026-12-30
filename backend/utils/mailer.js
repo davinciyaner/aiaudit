@@ -1,4 +1,6 @@
 import nodemailer from 'nodemailer';
+import { BOOKING } from '../config/booking.js';
+import { formatSlot, buildIcs } from './bookingTime.js';
 
 const APP_URL = (process.env.APP_URL || process.env.ALLOWED_ORIGIN || 'https://www.scanora.ai').replace(/\/+$/, '');
 
@@ -805,7 +807,7 @@ function adminNotifyHtml(title, rows) {
     const rowsHtml = rows.map(([label, value]) => `
       <tr>
         <td style="padding:8px 0;font-size:11px;color:#64748b;text-transform:uppercase;letter-spacing:0.08em;width:100px;">${escapeHtml(label)}</td>
-        <td style="padding:8px 0;font-size:14px;color:#e2e8f0;font-weight:500;">${escapeHtml(value)}</td>
+        <td style="padding:8px 0;font-size:14px;color:#e2e8f0;font-weight:500;white-space:pre-wrap;">${escapeHtml(value)}</td>
       </tr>`).join('')
     return `<!DOCTYPE html>
 <html lang="de">
@@ -1845,5 +1847,367 @@ export async function sendAdminWaitlistUnsubscribed({ product, email, language }
         to: adminEmail,
         subject: `Warteliste ${label} abgemeldet: ${email}`,
         html: adminNotifyHtml(`Von der Warteliste abgemeldet: ${label}`, [['E-Mail', email], ['Sprache', language], ['Zeitpunkt', now]]),
+    })
+}
+
+// ── Terminbuchung (Erstgespräch) ────────────────────────────────────────────────────────────
+
+const BOOKING_LABELS = {
+    topics: {
+        'seo-audit': 'Technische SEO-Probleme meiner Website verstehen',
+        'ai-visibility': 'Sichtbarkeit in KI-Suchen (ChatGPT, Perplexity, Gemini)',
+        'rank-tracking': 'Google-Rankings tracken und verbessern',
+        'monitoring': 'Regelmäßige Überwachung statt einmaliger Check',
+        'agency': 'Mehrere Websites oder Kundenprojekte (Agentur)',
+        'pricing': 'Welcher Plan passt und was er kostet',
+        'other': 'Etwas anderes',
+    },
+    expectations: {
+        'demo': 'Eine Live-Demo des Tools',
+        'website-review': 'Einen konkreten Blick auf meine Website',
+        'strategy': 'Eine Einschätzung, wo ich anfangen sollte',
+        'offer': 'Ein konkretes Angebot und Preise',
+        'questions': 'Antworten auf meine Fragen',
+    },
+    timeline: {
+        'now': 'Sofort',
+        '1-3-months': 'In 1–3 Monaten',
+        'later': 'Später',
+        'unsure': 'Weiß ich noch nicht',
+    },
+}
+
+function bookingUrls(booking) {
+    const isEn = booking.language === 'en'
+    const manage = isEn
+        ? `${APP_URL}/en/book-a-call/manage?token=${booking.manageToken}`
+        : `${APP_URL}/termin/verwalten?token=${booking.manageToken}`
+    return {
+        manage,
+        questions: `${manage}#${isEn ? 'questions' : 'fragen'}`,
+        book: isEn ? `${APP_URL}/en/book-a-call` : `${APP_URL}/termin`,
+    }
+}
+
+function bookingIcs(booking, { method, cancelled = false, forAdmin = false }) {
+    const isEn = booking.language === 'en'
+    const adminEmail = process.env.ADMIN_EMAIL || process.env.SMTP_USER
+    const meetingUrl = process.env.BOOKING_MEETING_URL || ''
+    const urls = bookingUrls(booking)
+    return buildIcs({
+        uid: `booking-${booking._id}@scanora.ai`,
+        start: booking.start,
+        end: booking.end,
+        summary: forAdmin
+            ? `Erstgespräch: ${booking.name}`
+            : (isEn ? 'Intro call with Scanora' : 'Erstgespräch mit Scanora'),
+        description: forAdmin
+            ? `${booking.name} <${booking.email}>${booking.website ? `\nWebsite: ${booking.website}` : ''}${meetingUrl ? `\nVideocall: ${meetingUrl}` : ''}`
+            : `${meetingUrl ? `${isEn ? 'Video call' : 'Videocall'}: ${meetingUrl}\n` : ''}${isEn ? 'Manage or cancel' : 'Termin verwalten oder absagen'}: ${urls.manage}`,
+        location: meetingUrl || (isEn ? 'Video call' : 'Videocall'),
+        url: meetingUrl || undefined,
+        method,
+        sequence: booking.icsSequence || 0,
+        organizer: { name: 'Scanora', email: adminEmail },
+        attendee: forAdmin ? undefined : { name: booking.name, email: booking.email },
+        cancelled,
+    })
+}
+
+// Gemeinsames Layout der Kunden-Mails (hell, wie die Warteliste). Alle Werte aus Nutzereingaben
+// (Name, Website) werden hier escaped; Texte und URLs stammen aus dem Code.
+function bookingCustomerHtml({ lang, heading, paragraphs = [], details = [], detailsMuted = false, cta, secondary, footnote }) {
+    const detailRows = details.map(([label, value, href]) => `
+            <tr>
+              <td style="padding:7px 0;font-size:13px;color:#64748b;width:110px;vertical-align:top;">${escapeHtml(label)}</td>
+              <td style="padding:7px 0;font-size:15px;color:${detailsMuted ? '#64748b' : '#0f172a'};font-weight:600;${detailsMuted ? 'text-decoration:line-through;' : ''}">${href ? `<a href="${href}" style="color:#1d4ed8;text-decoration:underline;">${escapeHtml(value)}</a>` : escapeHtml(value)}</td>
+            </tr>`).join('')
+    return `<!DOCTYPE html>
+<html lang="${lang}">
+<head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1.0"/></head>
+<body style="margin:0;padding:0;background:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#0f172a;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="background:#f8fafc;padding:40px 16px;">
+    <tr><td align="center">
+      <table width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;">
+        <tr><td style="padding-bottom:24px;">
+          <table cellpadding="0" cellspacing="0"><tr>
+            <td><img src="${APP_URL}/icon.png" width="32" height="32" alt="Scanora" style="display:block;width:32px;height:32px;border-radius:8px;" /></td>
+            <td style="padding-left:10px;font-size:18px;font-weight:700;color:#0f172a;">Scanora</td>
+          </tr></table>
+        </td></tr>
+        <tr><td style="background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;padding:36px;">
+          <p style="margin:0 0 14px;font-size:22px;font-weight:700;letter-spacing:-0.02em;color:#0f172a;">${heading}</p>
+          ${paragraphs.map(p => `<p style="margin:0 0 14px;font-size:15px;line-height:1.6;color:#334155;">${p}</p>`).join('')}
+          ${detailRows ? `<table cellpadding="0" cellspacing="0" width="100%" style="margin:10px 0 24px;padding:14px 18px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;">${detailRows}</table>` : ''}
+          ${cta ? `<p style="margin:0 0 10px;font-size:15px;line-height:1.6;color:#334155;">${cta.lead || ''}</p>
+          <table cellpadding="0" cellspacing="0" style="margin-bottom:22px;"><tr>
+            <td style="background:#1d4ed8;border-radius:10px;">
+              <a href="${cta.url}" style="display:inline-block;padding:13px 26px;font-size:15px;font-weight:600;color:#ffffff;text-decoration:none;">${cta.label} &rarr;</a>
+            </td>
+          </tr></table>` : ''}
+          ${secondary ? `<p style="margin:0 0 20px;font-size:14px;line-height:1.6;color:#475569;">${secondary.lead} <a href="${secondary.url}" style="color:#1d4ed8;text-decoration:underline;">${secondary.label}</a></p>` : ''}
+          <p style="margin:0;font-size:14px;color:#334155;">${lang === 'en' ? 'Finn from Scanora' : 'Finn von Scanora'}</p>
+        </td></tr>
+        ${footnote ? `<tr><td align="center" style="padding-top:20px;font-size:12px;line-height:1.6;color:#64748b;">${footnote}</td></tr>` : ''}
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>`
+}
+
+function customerSlot(booking) {
+    return formatSlot(booking.start, booking.end, { language: booking.language, timeZone: booking.timeZone || BOOKING.timeZone })
+}
+
+export async function sendBookingConfirmation(booking) {
+    const isEn = booking.language === 'en'
+    const lang = isEn ? 'en' : 'de'
+    const urls = bookingUrls(booking)
+    const slot = customerSlot(booking)
+    const meetingUrl = process.env.BOOKING_MEETING_URL || null
+    const name = escapeHtml(booking.name)
+
+    const c = isEn ? {
+        subject: `Booked: intro call on ${slot.date}, ${slot.time}`,
+        heading: 'Your appointment is booked',
+        hello: `Hi ${name},`,
+        intro: 'thanks for booking. Here are the details:',
+        labels: ['Date', 'Time', 'Duration', 'Where'],
+        time: `${slot.time} (${slot.timeZone})`,
+        duration: `${BOOKING.slotMinutes} minutes`,
+        where: meetingUrl ? 'Video call (join link)' : 'Video call, we will send you the link before the call',
+        ctaLead: 'So I can prepare properly: what do you want to get out of the call? Answering takes about 2 minutes.',
+        cta: 'Answer the questions',
+        secLead: "Can't make it?",
+        sec: 'Cancel the appointment',
+        foot: 'The calendar invite is attached. You can cancel with one click until the appointment starts.',
+    } : {
+        subject: `Gebucht: Erstgespräch am ${slot.date}, ${slot.time} Uhr`,
+        heading: 'Dein Termin ist gebucht',
+        hello: `Hallo ${name},`,
+        intro: 'danke für deine Buchung. Hier sind die Details:',
+        labels: ['Datum', 'Uhrzeit', 'Dauer', 'Ort'],
+        time: `${slot.time} Uhr (${slot.timeZone})`,
+        duration: `${BOOKING.slotMinutes} Minuten`,
+        where: meetingUrl ? 'Videocall (Link zum Beitreten)' : 'Videocall, den Link bekommst du vor dem Termin',
+        ctaLead: 'Damit ich mich gezielt vorbereiten kann: Was möchtest du aus dem Gespräch mitnehmen? Das Beantworten dauert etwa 2 Minuten.',
+        cta: 'Fragen beantworten',
+        secLead: 'Du kannst doch nicht?',
+        sec: 'Termin absagen',
+        foot: 'Die Kalendereinladung hängt an. Absagen kannst du bis zum Beginn des Termins mit einem Klick.',
+    }
+
+    const details = [
+        [c.labels[0], slot.date],
+        [c.labels[1], c.time],
+        [c.labels[2], c.duration],
+        [c.labels[3], c.where, meetingUrl || undefined],
+    ]
+    const text = `${c.heading}\n\n${isEn ? `Hi ${booking.name},` : `Hallo ${booking.name},`}\n${c.intro}\n\n${details.map(([l, v, h]) => `${l}: ${v}${h ? ` – ${h}` : ''}`).join('\n')}\n\n${c.ctaLead}\n${c.cta}: ${urls.questions}\n\n${c.secLead} ${c.sec}: ${urls.manage}\n\n${isEn ? 'Finn from Scanora' : 'Finn von Scanora'}`
+
+    await transporter.sendMail({
+        from: process.env.SMTP_FROM || process.env.SMTP_USER,
+        to: booking.email,
+        replyTo: process.env.ADMIN_EMAIL || undefined,
+        subject: c.subject,
+        text,
+        html: bookingCustomerHtml({
+            lang,
+            heading: c.heading,
+            paragraphs: [`${c.hello}<br/>${c.intro}`],
+            details,
+            cta: { lead: c.ctaLead, label: c.cta, url: urls.questions },
+            secondary: { lead: c.secLead, label: c.sec, url: urls.manage },
+            footnote: c.foot,
+        }),
+        icalEvent: { method: 'REQUEST', filename: 'termin.ics', content: bookingIcs(booking, { method: 'REQUEST' }) },
+    })
+}
+
+export async function sendBookingCancelled(booking) {
+    const isEn = booking.language === 'en'
+    const lang = isEn ? 'en' : 'de'
+    const urls = bookingUrls(booking)
+    const slot = customerSlot(booking)
+    const name = escapeHtml(booking.name)
+
+    const c = isEn ? {
+        subject: `Cancelled: intro call on ${slot.date}, ${slot.time}`,
+        heading: 'Your appointment has been cancelled',
+        body: `Hi ${name},<br/>your appointment has been cancelled. You don't need to do anything else.`,
+        labels: ['Date', 'Time'],
+        time: `${slot.time} (${slot.timeZone})`,
+        ctaLead: 'Want to talk at a different time?',
+        cta: 'Book a new appointment',
+        foot: 'The calendar entry is removed automatically in most calendar apps.',
+    } : {
+        subject: `Abgesagt: Erstgespräch am ${slot.date}, ${slot.time} Uhr`,
+        heading: 'Dein Termin wurde abgesagt',
+        body: `Hallo ${name},<br/>dein Termin ist abgesagt. Du musst nichts weiter tun.`,
+        labels: ['Datum', 'Uhrzeit'],
+        time: `${slot.time} Uhr (${slot.timeZone})`,
+        ctaLead: 'Du möchtest zu einer anderen Zeit sprechen?',
+        cta: 'Neuen Termin buchen',
+        foot: 'In den meisten Kalender-Apps verschwindet der Eintrag automatisch.',
+    }
+    const details = [[c.labels[0], slot.date], [c.labels[1], c.time]]
+
+    await transporter.sendMail({
+        from: process.env.SMTP_FROM || process.env.SMTP_USER,
+        to: booking.email,
+        replyTo: process.env.ADMIN_EMAIL || undefined,
+        subject: c.subject,
+        text: `${c.heading}\n\n${details.map(([l, v]) => `${l}: ${v}`).join('\n')}\n\n${c.ctaLead}\n${c.cta}: ${urls.book}\n\n${isEn ? 'Finn from Scanora' : 'Finn von Scanora'}`,
+        html: bookingCustomerHtml({
+            lang,
+            heading: c.heading,
+            paragraphs: [c.body],
+            details,
+            detailsMuted: true,
+            cta: { lead: c.ctaLead, label: c.cta, url: urls.book },
+            footnote: c.foot,
+        }),
+        icalEvent: { method: 'CANCEL', filename: 'termin.ics', content: bookingIcs(booking, { method: 'CANCEL', cancelled: true }) },
+    })
+}
+
+function adminSlotLabel(booking) {
+    const slot = formatSlot(booking.start, booking.end, { language: 'de', timeZone: BOOKING.timeZone })
+    return { slot, label: `${slot.date}, ${slot.time} Uhr` }
+}
+
+function adminBookingRows(booking) {
+    const { label } = adminSlotLabel(booking)
+    const rows = [
+        ['Termin', label],
+        ['Name', booking.name],
+        ['E-Mail', booking.email],
+        ['Website', booking.website || '-'],
+        ['Sprache', booking.language],
+    ]
+    if (booking.timeZone && booking.timeZone !== BOOKING.timeZone) {
+        const local = formatSlot(booking.start, booking.end, { language: 'de', timeZone: booking.timeZone })
+        rows.push(['Kundenzeit', `${local.time} Uhr (${booking.timeZone})`])
+    }
+    return rows
+}
+
+// Fragebogen fuer die Admin-Mail: jede Frage im Wortlaut (wie der Kunde sie auf Deutsch sieht,
+// siehe frontend/src/app/components/booking/copy.js), darunter seine Antwort.
+function questionnaireItems(q) {
+    const list = (keys, labels) => (keys || []).map(k => labels[k] || k)
+    return [
+        { question: 'Worum soll es gehen?', type: 'Auswahl, mehrere möglich', answer: list(q.topics, BOOKING_LABELS.topics) },
+        { question: 'Was möchtest du im Gespräch konkret erfahren?', type: 'Freitext', answer: q.learn || '' },
+        { question: 'Was erwartest du vom Gespräch?', type: 'Auswahl, mehrere möglich', answer: list(q.expectations, BOOKING_LABELS.expectations) },
+        { question: 'Möchtest du das genauer beschreiben?', type: 'Freitext zur Erwartung', answer: q.expectationsNote || '' },
+        { question: 'Was muss passieren, damit du nach dem Termin sagst: „Das passt, wir legen los“?', type: 'Freitext', answer: q.successCriteria || '' },
+        { question: 'Wann möchtest du starten?', type: 'Auswahl, eine Antwort', answer: q.timeline ? [BOOKING_LABELS.timeline[q.timeline] || q.timeline] : [] },
+    ]
+}
+
+function questionnaireText(items) {
+    return items.map((item, i) => {
+        const answer = Array.isArray(item.answer)
+            ? (item.answer.length ? item.answer.map(a => `  ✓ ${a}`).join('\n') : '  (nichts ausgewählt)')
+            : (item.answer ? item.answer.split('\n').map(l => `  ${l}`).join('\n') : '  (keine Angabe)')
+        return `${i + 1}. ${item.question} [${item.type}]\n${answer}`
+    }).join('\n\n')
+}
+
+function adminQuestionnaireHtml(title, rows, items) {
+    const rowsHtml = rows.map(([label, value]) => `
+      <tr>
+        <td style="padding:6px 0;font-size:11px;color:#64748b;text-transform:uppercase;letter-spacing:0.08em;width:100px;vertical-align:top;">${escapeHtml(label)}</td>
+        <td style="padding:6px 0;font-size:14px;color:#e2e8f0;font-weight:500;">${escapeHtml(value)}</td>
+      </tr>`).join('')
+    const empty = (text) => `<p style="margin:0;font-size:14px;color:#64748b;font-style:italic;">${text}</p>`
+    const itemsHtml = items.map((item, i) => {
+        let answer
+        if (Array.isArray(item.answer)) {
+            answer = item.answer.length
+                ? item.answer.map(a => `<p style="margin:0 0 4px;font-size:15px;color:#ffffff;font-weight:600;">&#10003;&nbsp; ${escapeHtml(a)}</p>`).join('')
+                : empty('nichts ausgewählt')
+        } else {
+            answer = item.answer
+                ? `<p style="margin:0;font-size:15px;line-height:1.55;color:#ffffff;white-space:pre-wrap;">${escapeHtml(item.answer)}</p>`
+                : empty('keine Angabe')
+        }
+        return `
+        <tr><td style="padding:18px 0;border-top:1px solid rgba(255,255,255,0.06);">
+          <p style="margin:0 0 2px;font-size:11px;color:#64748b;text-transform:uppercase;letter-spacing:0.08em;">Frage ${i + 1} &middot; ${escapeHtml(item.type)}</p>
+          <p style="margin:0 0 10px;font-size:15px;line-height:1.45;color:#93c5fd;font-weight:600;">${escapeHtml(item.question)}</p>
+          ${answer}
+        </td></tr>`
+    }).join('')
+    return `<!DOCTYPE html>
+<html lang="de">
+<head><meta charset="UTF-8"/></head>
+<body style="margin:0;padding:0;background:#05080f;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="background:#05080f;padding:40px 20px;">
+    <tr><td align="center">
+      <table width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;">
+        <tr><td style="background:#0d1117;border:1px solid rgba(255,255,255,0.07);border-radius:20px;padding:32px 40px;">
+          <p style="margin:0 0 4px;font-size:11px;color:#64748b;text-transform:uppercase;letter-spacing:0.1em;">Scanora &middot; Admin</p>
+          <p style="margin:0 0 20px;font-size:20px;font-weight:700;color:#ffffff;">${escapeHtml(title)}</p>
+          <table cellpadding="0" cellspacing="0" width="100%" style="border-top:1px solid rgba(255,255,255,0.06);margin-bottom:28px;">
+            ${rowsHtml}
+          </table>
+          <p style="margin:0 0 4px;font-size:13px;color:#e2e8f0;font-weight:700;">Antworten aus dem Fragebogen</p>
+          <table cellpadding="0" cellspacing="0" width="100%">
+            ${itemsHtml}
+          </table>
+        </td></tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>`
+}
+
+export async function sendAdminBookingCreated(booking) {
+    const adminEmail = process.env.ADMIN_EMAIL || process.env.SMTP_USER
+    const { slot, label } = adminSlotLabel(booking)
+    const rows = [...adminBookingRows(booking), ['Fragebogen', 'Noch nicht ausgefüllt. Du bekommst eine eigene Mail, sobald die Antworten da sind.']]
+    await transporter.sendMail({
+        from: process.env.SMTP_FROM || process.env.SMTP_USER,
+        to: adminEmail,
+        replyTo: booking.email,
+        subject: `Neuer Termin: ${booking.name}, ${label}`,
+        text: rows.map(([l, v]) => `${l}: ${v}`).join('\n'),
+        html: adminNotifyHtml(`Neuer Termin gebucht: ${slot.date}`, rows),
+        attachments: [{ filename: 'termin.ics', content: bookingIcs(booking, { method: 'PUBLISH', forAdmin: true }), contentType: 'text/calendar; charset=utf-8; method=PUBLISH' }],
+    })
+}
+
+export async function sendAdminBookingQuestionnaire(booking, { isUpdate = false } = {}) {
+    const adminEmail = process.env.ADMIN_EMAIL || process.env.SMTP_USER
+    const { label } = adminSlotLabel(booking)
+    const rows = adminBookingRows(booking)
+    const items = questionnaireItems(booking.questionnaire || {})
+    const title = `${isUpdate ? 'Antworten aktualisiert' : 'Das erwartet der Kunde'}: ${booking.name}`
+    await transporter.sendMail({
+        from: process.env.SMTP_FROM || process.env.SMTP_USER,
+        to: adminEmail,
+        replyTo: booking.email,
+        subject: `${isUpdate ? 'Fragebogen aktualisiert' : 'Fragebogen ausgefüllt'}: ${booking.name}, ${label}`,
+        text: `${title}\n\n${rows.map(([l, v]) => `${l}: ${v}`).join('\n')}\n\nANTWORTEN AUS DEM FRAGEBOGEN\n\n${questionnaireText(items)}`,
+        html: adminQuestionnaireHtml(title, rows, items),
+    })
+}
+
+export async function sendAdminBookingCancelled(booking) {
+    const adminEmail = process.env.ADMIN_EMAIL || process.env.SMTP_USER
+    const { label } = adminSlotLabel(booking)
+    const rows = [...adminBookingRows(booking), ['Abgesagt am', new Date().toLocaleString('de-DE', { timeZone: BOOKING.timeZone })]]
+    await transporter.sendMail({
+        from: process.env.SMTP_FROM || process.env.SMTP_USER,
+        to: adminEmail,
+        replyTo: booking.email,
+        subject: `Termin abgesagt: ${booking.name}, ${label}`,
+        text: rows.map(([l, v]) => `${l}: ${v}`).join('\n'),
+        html: adminNotifyHtml(`Termin abgesagt: ${booking.name}`, rows),
+        attachments: [{ filename: 'absage.ics', content: bookingIcs(booking, { method: 'CANCEL', cancelled: true, forAdmin: true }), contentType: 'text/calendar; charset=utf-8; method=CANCEL' }],
     })
 }

@@ -22,6 +22,7 @@ import leadsRouter from "./routes/leads_router.js";
 import sampleReportRouter from "./routes/sample_report_router.js";
 import marketingRouter from "./routes/marketing_router.js";
 import waitlistRouter from "./routes/waitlist_router.js";
+import bookingRouter from "./routes/booking_router.js";
 import mcpRouter from "./mcp/server.js";
 import { mcpLimiter } from "./middleware/rateLimiter.js";
 import { startSeoTrackingJob, runWeeklySeoChecks } from "./jobs/seoTrackingJob.js";
@@ -74,6 +75,7 @@ app.use("/api/geo-check", geoOneoffRouter);
 app.use("/api/sample-report", sampleReportRouter);
 app.use("/api/marketing", marketingRouter);
 app.use("/api/waitlist", waitlistRouter);
+app.use("/api/booking", bookingRouter);
 app.use("/reports", express.static("reports"));
 
 app.get("/health", (req, res) => {
